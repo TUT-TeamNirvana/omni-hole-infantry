@@ -22,9 +22,6 @@
 
 #if CHASSIS_TYPE != CHASSIS_NONE
 
-// void ChassisSetCali(void);
-// void ChassisCmdCali(void);
-
 #define rc_deadband_limit(input, output, dealine)          \
     {                                                      \
         if ((input) > (dealine) || (input) < -(dealine)) { \

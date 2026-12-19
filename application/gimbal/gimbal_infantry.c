@@ -4,6 +4,7 @@
 
 #if (GIMBAL_TYPE == GIMBAL_INFANTRY)
 
+#include "board_config.h"
 #include "CAN_cmd_damiao.h"
 #include "CAN_receive.h"
 #include "IMU.h"
@@ -41,134 +42,63 @@ static float ClampFloat(float v, float lo, float hi)
     return v;
 }
 
-#if (GIMBAL_YAW_ON_LOWER_BOARD == 1)
+#if (ROBOT_BOARD_ROLE == BOARD_ROLE_CHASSIS)
 /*=============================================================================
- * 下板（底盘板）：DM-J4310 大 Yaw 2ms 速度执行器 + 反馈发布器
+ * 下板（底盘板）：2ms 底盘 IMU 角速度上报 + 接收上板大 Yaw 相对角（不收发 DM-J4310）
  *============================================================================*/
 
-static Motor_s s_yaw_motor;
 static float s_yaw_relative_rad;
 static bool s_yaw_feedback_valid;
-static bool s_dm_enabled;
-static uint32_t s_last_dm_state_cmd_ms;
 static GimbalYawCommand_t s_yaw_cmd;
 static bool s_yaw_cmd_valid;
 static IMUHeading_t s_chassis_imu;
 static bool s_chassis_imu_valid;
-static float s_dm_vel_cmd;
 
 void GimbalPublish(void) {}
 
 void GimbalInit(void)
 {
-    MotorInit(&s_yaw_motor,
-              GIMBAL_DIRECT_YAW_ID,
-              GIMBAL_DIRECT_YAW_CAN,
-              GIMBAL_DIRECT_YAW_MOTOR_TYPE,
-              GIMBAL_DIRECT_YAW_DIRECTION,
-              GIMBAL_DIRECT_YAW_REDUCTION_RATIO,
-              GIMBAL_DIRECT_YAW_MODE);
     s_yaw_relative_rad = 0.0f;
     s_yaw_feedback_valid = false;
-    s_dm_enabled = false;
-    s_last_dm_state_cmd_ms = 0U;
-    s_dm_vel_cmd = 0.0f;
+    memset(&s_yaw_cmd, 0, sizeof(s_yaw_cmd));
+    s_yaw_cmd_valid = false;
+    memset(&s_chassis_imu, 0, sizeof(s_chassis_imu));
+    s_chassis_imu_valid = false;
 }
 
 void GimbalObserver(void)
 {
-    GetMotorMeasure(&s_yaw_motor);
     s_chassis_imu_valid = IMU_ReadHeading(&s_chassis_imu);
     s_yaw_cmd_valid = BoardLinkGetYawCommand(&s_yaw_cmd);
 
-    const bool motor_online = !s_yaw_motor.offline;
-    if (motor_online && isfinite(s_yaw_motor.fdb.pos)) {
-        const float rel = WrapPi(
-            (s_yaw_motor.fdb.pos - GIMBAL_DIRECT_YAW_MID) *
-            (float)GIMBAL_DIRECT_YAW_PLATFORM_SIGN);
-        s_yaw_relative_rad = rel;
+    if (s_yaw_cmd_valid && s_yaw_cmd.valid && isfinite(s_yaw_cmd.relative_target_rad)) {
+        s_yaw_relative_rad = WrapPi(s_yaw_cmd.relative_target_rad);
         s_yaw_feedback_valid = true;
     } else {
         s_yaw_feedback_valid = false;
     }
 
+    /* 仅向云台上板回传底盘 IMU 角速度（供小陀螺前馈解耦），下板不再访问 DM-J4310 */
     GimbalYawFeedback_t fdb = {0};
     fdb.relative_angle_rad = s_yaw_relative_rad;
     fdb.chassis_rate_rad_s = s_chassis_imu_valid ?
         (s_chassis_imu.yaw_rate_rad_s * (float)CHASSIS_IMU_YAW_SIGN) : 0.0f;
-    const float joint_vel = motor_online ?
-        (s_yaw_motor.fdb.vel * (float)GIMBAL_DIRECT_YAW_PLATFORM_SIGN) : 0.0f;
-    fdb.platform_rate_rad_s = fdb.chassis_rate_rad_s + joint_vel;
-    if (s_yaw_feedback_valid) fdb.flags |= YAW_FEEDBACK_VALID;
-    if (motor_online)             fdb.flags |= YAW_MOTOR_ONLINE | YAW_READY;
-    if (s_chassis_imu_valid)      fdb.flags |= YAW_RATE_VALID;
+    fdb.platform_rate_rad_s = fdb.chassis_rate_rad_s;
+    if (s_yaw_feedback_valid) fdb.flags |= YAW_FEEDBACK_VALID | YAW_MOTOR_ONLINE | YAW_READY;
+    if (s_chassis_imu_valid)  fdb.flags |= YAW_RATE_VALID;
     fdb.sample_ms = HAL_GetTick();
     BoardLinkPublishYawFeedback(&fdb);
 }
 
-void GimbalHandleException(void)
-{
-    if (s_yaw_motor.offline) {
-        s_dm_enabled = false;
-    }
-}
+void GimbalHandleException(void) {}
 
 void GimbalSetMode(void) {}
 
-void GimbalReference(void)
-{
-    s_dm_vel_cmd = 0.0f;
-    if (!s_yaw_cmd_valid || !s_yaw_cmd.valid || s_yaw_motor.offline) {
-        return;
-    }
-
-    if (s_yaw_cmd.request == YAW_REQUEST_VELOCITY) {
-        s_dm_vel_cmd = ClampFloat(
-            s_yaw_cmd.velocity_cmd_rad_s,
-            -GIMBAL_YAW_MAX_VEL_RAD_S,
-            GIMBAL_YAW_MAX_VEL_RAD_S);
-    } else if (s_yaw_cmd.request == YAW_REQUEST_HOME && s_yaw_feedback_valid) {
-        const float err = WrapPi(s_yaw_cmd.relative_target_rad - s_yaw_relative_rad);
-        if (fabsf(err) > GIMBAL_DIRECT_YAW_INIT_TOLERANCE_RAD) {
-            s_dm_vel_cmd = ClampFloat(
-                err * 4.0f,
-                -GIMBAL_DIRECT_YAW_INIT_MAX_SPEED,
-                GIMBAL_DIRECT_YAW_INIT_MAX_SPEED);
-        }
-    }
-}
+void GimbalReference(void) {}
 
 void GimbalConsole(void) {}
 
-void GimbalSendCmd(void)
-{
-    const uint32_t now = HAL_GetTick();
-    const bool want_enable =
-        s_yaw_cmd_valid && s_yaw_cmd.valid &&
-        s_yaw_cmd.request != YAW_REQUEST_HOLD &&
-        !s_yaw_motor.offline;
-
-    if (want_enable) {
-        if (!s_dm_enabled &&
-            (uint32_t)(now - s_last_dm_state_cmd_ms) >= GIMBAL_DIRECT_YAW_STATE_COMMAND_PERIOD_MS) {
-            if (DmEnableChecked(&s_yaw_motor) == HAL_OK) {
-                s_dm_enabled = true;
-            }
-            s_last_dm_state_cmd_ms = now;
-        }
-        s_yaw_motor.set.vel = s_dm_vel_cmd * (float)GIMBAL_DIRECT_YAW_PLATFORM_SIGN;
-        (void)DmSpeedCtrlChecked(&s_yaw_motor);
-    } else {
-        s_yaw_motor.set.vel = 0.0f;
-        (void)DmSpeedCtrlChecked(&s_yaw_motor);
-        if (s_dm_enabled &&
-            (uint32_t)(now - s_last_dm_state_cmd_ms) >= GIMBAL_DIRECT_YAW_STATE_COMMAND_PERIOD_MS) {
-            (void)DmDisableChecked(&s_yaw_motor);
-            s_dm_enabled = false;
-            s_last_dm_state_cmd_ms = now;
-        }
-    }
-}
+void GimbalSendCmd(void) {}
 
 float GetGimbalDeltaYawMid(void)
 {
@@ -177,7 +107,7 @@ float GetGimbalDeltaYawMid(void)
 
 bool GetGimbalInitJudgeReturn(void)
 {
-    return s_yaw_feedback_valid && !s_yaw_motor.offline;
+    return s_yaw_feedback_valid && s_yaw_cmd_valid && s_yaw_cmd.valid;
 }
 
 fp32 CmdGimbalJointState(uint8_t axis)
@@ -187,12 +117,18 @@ fp32 CmdGimbalJointState(uint8_t axis)
 
 #else
 /*=============================================================================
- * 上板（云台板）：纯云台执行器（订阅 TOPIC_GIMBAL_CMD，发布 TOPIC_GIMBAL_FEED）
+ * 上板（云台板）：纯云台执行器（CAN2 直控大 Yaw DM-J4310 + CAN1 Pitch GM6020）
  *============================================================================*/
 
 static Subscriber_t *s_gimbal_cmd_sub;
 static Publisher_t *s_gimbal_feed_pub;
 static GimbalCtrlMsg_t s_cmd;
+
+static Motor_s s_yaw_motor;
+static float s_yaw_relative_rad;
+static bool s_yaw_feedback_valid;
+static bool s_dm_enabled;
+static uint32_t s_last_dm_state_cmd_ms;
 
 static IMUAttitude_t s_imu_att;
 static bool s_imu_att_valid;
@@ -228,13 +164,28 @@ void GimbalInit(void)
     s_gimbal_feed_pub = PubRegister(TOPIC_GIMBAL_FEED, sizeof(GimbalFeedMsg_t));
     memset(&s_cmd, 0, sizeof(s_cmd));
 
+    /* 上板 CAN2 直控大 Yaw DM-J4310 */
+    MotorInit(&s_yaw_motor,
+              GIMBAL_DIRECT_YAW_ID,
+              GIMBAL_DIRECT_YAW_CAN,
+              GIMBAL_DIRECT_YAW_MOTOR_TYPE,
+              GIMBAL_DIRECT_YAW_DIRECTION,
+              GIMBAL_DIRECT_YAW_REDUCTION_RATIO,
+              GIMBAL_DIRECT_YAW_MODE);
+    s_yaw_relative_rad = 0.0f;
+    s_yaw_feedback_valid = false;
+    s_dm_enabled = false;
+    s_last_dm_state_cmd_ms = 0U;
+
     const PitchActuatorConfig_t pitch_cfg = {
-        .can_bus          = GIMBAL_DIRECT_PITCH_CAN,
-        .motor_id         = GIMBAL_DIRECT_PITCH_ID,
-        .direction        = GIMBAL_DIRECT_PITCH_DIRECTION,
-        .zero_ecd         = GIMBAL_PITCH_GM6020_ZERO_ECD,
-        .output_max       = MAX_OUT_GIMBAL_PITCH_VELOCITY,
-        .use_current_mode = (PITCH_GM6020_CURRENT_MODE != 0U),
+        .can_bus             = GIMBAL_DIRECT_PITCH_CAN,
+        .motor_id            = GIMBAL_DIRECT_PITCH_ID,
+        .direction           = GIMBAL_DIRECT_PITCH_DIRECTION,
+        .zero_ecd            = GIMBAL_PITCH_GM6020_ZERO_ECD,
+        .zero_rad            = GIMBAL_PITCH_DM4310_ZERO_RAD,
+        .output_max          = MAX_OUT_GIMBAL_PITCH_VELOCITY,
+        .use_current_mode    = (PITCH_GM6020_CURRENT_MODE != 0U),
+        .state_cmd_period_ms = GIMBAL_PITCH_DM4310_STATE_PERIOD_MS,
     };
     PitchActuatorInit(&pitch_cfg);
 
@@ -289,10 +240,20 @@ void GimbalObserver(void)
     /* 1. 订阅 robot_cmd 发布的云台控制指令 */
     (void)SubGetMessage(s_gimbal_cmd_sub, &s_cmd);
 
-    /* 2. 读取上板 IMU、下板大 Yaw 反馈与 Pitch GM6020 反馈 */
-    s_imu_att_valid     = IMU_ReadAttitude(&s_imu_att);
-    s_yaw_fdb_valid = BoardLinkGetYawFeedback(&s_yaw_fdb);
-    s_pitch_fdb_valid   = PitchActuatorReadFeedback(&s_pitch_fdb);
+    /* 2. 读取上板 IMU、上板 CAN2 DM-J4310 反馈、下板底盘角速度与 Pitch GM6020 反馈 */
+    s_imu_att_valid   = IMU_ReadAttitude(&s_imu_att);
+    GetMotorMeasure(&s_yaw_motor);
+    const bool yaw_online = !s_yaw_motor.offline;
+    if (yaw_online && isfinite(s_yaw_motor.fdb.pos)) {
+        s_yaw_relative_rad = WrapPi(
+            (s_yaw_motor.fdb.pos - GIMBAL_DIRECT_YAW_MID) *
+            (float)GIMBAL_DIRECT_YAW_PLATFORM_SIGN);
+        s_yaw_feedback_valid = true;
+    } else {
+        s_yaw_feedback_valid = false;
+    }
+    s_yaw_fdb_valid   = BoardLinkGetYawFeedback(&s_yaw_fdb);
+    s_pitch_fdb_valid = PitchActuatorReadFeedback(&s_pitch_fdb);
 
     if (s_imu_att_valid) {
         const float pitch_j = s_pitch_fdb_valid ? s_pitch_fdb.angle_rad : 0.0f;
@@ -321,7 +282,12 @@ void GimbalObserver(void)
 #endif
 }
 
-void GimbalHandleException(void) {}
+void GimbalHandleException(void)
+{
+    if (s_yaw_motor.offline) {
+        s_dm_enabled = false;
+    }
+}
 void GimbalSetMode(void) {}
 
 void GimbalReference(void)
@@ -499,21 +465,46 @@ void GimbalSendCmd(void)
         PitchActuatorStop();
     }
 
-    /* 2. 发布 2ms 高频大 Yaw 速度指令给下板 DM-J4310 */
-    GimbalYawCommand_t yaw_cmd = {
-        .relative_target_rad = 0.0f,
-        .velocity_cmd_rad_s  = (s_cmd.enabled && s_world_pose_valid) ? s_yaw_vel_cmd : 0.0f,
-        .request             = (s_cmd.enabled && s_world_pose_valid) ?
-                               YAW_REQUEST_VELOCITY : YAW_REQUEST_HOLD,
-        .valid               = s_cmd.enabled && s_world_pose_valid,
-    };
-    BoardLinkPublishYawCommand(&yaw_cmd);
+    /* 2. 上板 CAN2 直控大 Yaw DM-J4310（原生速度模式，100ms 使能/失能限频） */
+    const uint32_t now = HAL_GetTick();
+    const bool want_yaw_enable = s_cmd.enabled && s_world_pose_valid && !s_yaw_motor.offline;
+    if (want_yaw_enable) {
+        if (!s_dm_enabled &&
+            (uint32_t)(now - s_last_dm_state_cmd_ms) >= GIMBAL_DIRECT_YAW_STATE_COMMAND_PERIOD_MS) {
+            if (DmEnableChecked(&s_yaw_motor) == HAL_OK) {
+                s_dm_enabled = true;
+            }
+            s_last_dm_state_cmd_ms = now;
+        }
+        s_yaw_motor.set.vel = s_yaw_vel_cmd * (float)GIMBAL_DIRECT_YAW_PLATFORM_SIGN;
+        (void)DmSpeedCtrlChecked(&s_yaw_motor);
+    } else {
+        s_yaw_motor.set.vel = 0.0f;
+        (void)DmSpeedCtrlChecked(&s_yaw_motor);
+        if (s_dm_enabled &&
+            (uint32_t)(now - s_last_dm_state_cmd_ms) >= GIMBAL_DIRECT_YAW_STATE_COMMAND_PERIOD_MS) {
+            (void)DmDisableChecked(&s_yaw_motor);
+            s_dm_enabled = false;
+            s_last_dm_state_cmd_ms = now;
+        }
+    }
 
-    /* 3. 发布 TOPIC_GIMBAL_FEED 给 robot_cmd 和 communication */
+    /* 3. 将本板大 Yaw 相对角经板间 CAN2 同步给下板（供底盘跟随与过洞对齐） */
+    GimbalYawCommand_t yaw_sync = {
+        .relative_target_rad = s_yaw_feedback_valid ? s_yaw_relative_rad : 0.0f,
+        .velocity_cmd_rad_s  = 0.0f,
+        .request             = YAW_REQUEST_HOLD,
+        .valid               = s_yaw_feedback_valid && !s_yaw_motor.offline,
+    };
+    BoardLinkPublishYawCommand(&yaw_sync);
+
+    /* 4. 发布 TOPIC_GIMBAL_FEED 给 robot_cmd 和 communication */
     const GimbalFeedMsg_t feed = {
         .yaw_world_rad       = s_world_pose_valid ? WrapPi(s_world_pose.yaw) : 0.0f,
+        .yaw_relative_rad    = s_yaw_feedback_valid ? s_yaw_relative_rad : 0.0f,
         .pitch_world_rad     = s_world_pose_valid ? WrapPi(s_world_pose.pitch) : 0.0f,
         .imu_valid           = s_world_pose_valid,
+        .yaw_online          = s_yaw_feedback_valid && !s_yaw_motor.offline,
         .pitch_online        = s_pitch_fdb_valid,
         .auto_aim_active     = s_cmd.auto_aim_active,
         .hole_pass_active    = s_cmd.hole_pass_active,
@@ -522,6 +513,6 @@ void GimbalSendCmd(void)
     (void)PubPushMessage(s_gimbal_feed_pub, &feed);
 }
 
-#endif /* GIMBAL_YAW_ON_LOWER_BOARD */
+#endif /* ROBOT_BOARD_ROLE == BOARD_ROLE_CHASSIS */
 
 #endif /* GIMBAL_TYPE == GIMBAL_INFANTRY */

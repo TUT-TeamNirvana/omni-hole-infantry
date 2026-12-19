@@ -15,11 +15,14 @@
 #include "robot_typedef.h"
 
 #define CHASSIS_TYPE CHASSIS_NONE  // 本工程不控制底盘
+#define GIMBAL_YAW_ON_UPPER_BOARD 1
 #define GIMBAL_YAW_ON_LOWER_BOARD 0
+/* DM-J4310 编码器正方向与云台/底盘 Yaw 正方向相反（与原下板标定一致）。 */
+#define CHASSIS_GIMBAL_YAW_SIGN (-1)
 /* 裁判系统串口只接在下板（底盘）；上板不占用 USART6，热量/弹速走板间帧 index=2。 */
 #define REFEREE_COMM_ENABLE 0
 #define REFEREE_POWER_LIMIT_ENABLE 0
-#define GIMBAL_TYPE GIMBAL_INFANTRY  // 上板 GM6020 Pitch + 下板 DM4310 单大 Yaw 过洞步兵
+#define GIMBAL_TYPE GIMBAL_INFANTRY  // 上板 DM4310 Pitch(CAN1) + 上板 DM4310 单大 Yaw(CAN2) 过洞步兵
 #define GIMBAL_CONTROL_TIME 2              // 2 ms (500 Hz) 与 CAN2 大 Yaw 高频闭环对齐
 #define SHOOT_TYPE SHOOT_FRIC_TRIGGER  // 双摩擦轮 + 拨弹盘
 #define CONTROL_TYPE GIMBAL_ONLY       // 仅控制云台侧设备
@@ -31,7 +34,6 @@
 #ifndef PC_AIM_ENABLE
 #define PC_AIM_ENABLE 0  // 双Yaw直接使用目标XYZ平面解算
 #endif
-#define MECHANICAL_ARM_TYPE MECHANICAL_ARM_NONE  //选择机械臂类型
 #define __GYRO_BIAS_YAW 0.0f  // 开机imu_calibrate_gyro()已校准零飘，此处不再叠加固定偏置
 
 /*-------------------- Chassis --------------------*/
@@ -223,30 +225,40 @@
 #define REMOTE_CONTROLLER_MIN_DEADLINE (-20.0f)
 //motor parameters ---------------------
 //电机id
-#define GIMBAL_DIRECT_YAW_ID ((uint8_t)4)
+#define GIMBAL_DIRECT_YAW_ID ((uint8_t)5)
 #define GIMBAL_DIRECT_PITCH_ID ((uint8_t)4)
 
-//电机can口
-#define GIMBAL_DIRECT_YAW_CAN ((uint8_t)1)
+//电机can口（大 Yaw DM-J4310 接上板 CAN2 直控，Pitch DM-J4310 接上板 CAN1 ESC_ID=4 / MST_ID=0x54）
+#define GIMBAL_DIRECT_YAW_CAN ((uint8_t)2)
 #define GIMBAL_DIRECT_PITCH_CAN ((uint8_t)1)
 
 //电机种类
 #define GIMBAL_DIRECT_YAW_MOTOR_TYPE ((MotorType_e)DM_4310)
-#define GIMBAL_DIRECT_PITCH_MOTOR_TYPE ((MotorType_e)DJI_M6020)
+#define GIMBAL_DIRECT_PITCH_MOTOR_TYPE ((MotorType_e)DM_4310)
 
 //旋转方向
 #define GIMBAL_DIRECT_YAW_DIRECTION (1)
 #define GIMBAL_DIRECT_PITCH_DIRECTION (1)
 
 //减速比
-#define GIMBAL_DIRECT_YAW_REDUCTION_RATIO (10)
-#define GIMBAL_DIRECT_PITCH_REDUCTION_RATIO (1)
+#define GIMBAL_DIRECT_YAW_REDUCTION_RATIO (10.0f)
+#define GIMBAL_DIRECT_PITCH_REDUCTION_RATIO (10.0f)
 
-//电机运行模式（GM6020 Pitch 默认 0x1FF 电压模式，电流模式 0x1FE 可通过 PITCH_GM6020_CURRENT_MODE 切换）
+//电机运行模式（Yaw: DM-J4310 原生速度模式；Pitch: DM-J4310 MIT 纯力矩模式，ESC_ID=4 / MST_ID=0x54）
 #define GIMBAL_DIRECT_YAW_MODE (DM_MODE_SPEED)
-#define GIMBAL_DIRECT_PITCH_MODE (DJI_VOLTAGE_MODE)
+#define GIMBAL_DIRECT_PITCH_MODE (DM_MODE_MIT)
+#define PITCH_ACTUATOR_TYPE 2U /* PITCH_ACTUATOR_TYPE_DM4310 */
+/* DM-J4310 上位机配置：ESC_ID=5、MST_ID=0、CTRL_MODE=3（速度模式 0x205 / 反馈 0x000）。 */
+#define GIMBAL_DIRECT_YAW_DM_NATIVE_SPEED 1
+#define GIMBAL_DIRECT_YAW_FEEDBACK_ID 0x000U
+#define GIMBAL_DIRECT_YAW_STATE_COMMAND_PERIOD_MS 100U
+#define GIMBAL_DIRECT_YAW_FEEDBACK_TIMEOUT_MS 50U
+#define GIMBAL_DIRECT_YAW_PLATFORM_SIGN \
+    (CHASSIS_GIMBAL_YAW_SIGN * GIMBAL_DIRECT_YAW_DIRECTION)
 #define PITCH_GM6020_CURRENT_MODE 0U
-#define GIMBAL_PITCH_GM6020_ZERO_ECD (4096U) /* 实车标定：Pitch 水平零位对应的 GM6020 编码器值 */
+#define GIMBAL_PITCH_GM6020_ZERO_ECD (4096U)
+#define GIMBAL_PITCH_DM4310_ZERO_RAD (0.0f) /* 实车标定：Pitch 水平零位对应的 DM-J4310 机械角 (rad) */
+#define GIMBAL_PITCH_DM4310_STATE_PERIOD_MS 100U
 
 /* 单大 Yaw 步兵控制与过洞模式核心参数 */
 #define GIMBAL_YAW_MAX_VEL_RAD_S (10.0f)         /* 下发给 DM-J4310 的速度硬限幅 (rad/s) */
@@ -263,25 +275,25 @@
 #define HOLE_PASS_PITCH_LEVEL_RAD (0.0f)             /* 过洞锁定水平 Pitch 角 (rad) */
 #define CHASSIS_FOLLOW_DEADBAND_RAD (0.015f)         /* 底盘跟随死区 (rad) */
 
-/* Pitch GM6020 声明式串级配置（环路/反馈源/前馈/PID 全部集中于此，换环路无需改 .c） */
+/* Pitch DM-J4310 MIT 纯力矩声明式串级配置（输出单位 N·m，环路/反馈源/前馈/PID 全部集中于此） */
 #define PITCH_CTRL_OUTER_LOOP       MOTOR_LOOP_ANGLE
 #define PITCH_CTRL_CLOSE_LOOP       (MOTOR_LOOP_ANGLE | MOTOR_LOOP_SPEED)
-#define PITCH_CTRL_ANGLE_FEEDBACK   MOTOR_FEED_EXTERNAL /* EXTERNAL=云台IMU, INTERNAL=6020编码器 */
-#define PITCH_CTRL_SPEED_FEEDBACK   MOTOR_FEED_EXTERNAL /* EXTERNAL=陀螺仪, INTERNAL=6020转速 */
-#define PITCH_CTRL_FEEDFORWARD      MOTOR_FF_CURRENT    /* 启用余弦重力前馈 */
+#define PITCH_CTRL_ANGLE_FEEDBACK   MOTOR_FEED_EXTERNAL /* EXTERNAL=云台IMU, INTERNAL=DM4310编码器 */
+#define PITCH_CTRL_SPEED_FEEDBACK   MOTOR_FEED_EXTERNAL /* EXTERNAL=陀螺仪, INTERNAL=DM4310转速 */
+#define PITCH_CTRL_FEEDFORWARD      MOTOR_FF_CURRENT    /* 启用余弦重力前馈（单位 N·m） */
 
-#define KP_GIMBAL_PITCH_ANGLE (18.0f)
+#define KP_GIMBAL_PITCH_ANGLE (15.0f)
 #define KI_GIMBAL_PITCH_ANGLE (0.0f)
-#define KD_GIMBAL_PITCH_ANGLE (0.002f)
+#define KD_GIMBAL_PITCH_ANGLE (0.0f)
 #define MAX_IOUT_GIMBAL_PITCH_ANGLE (1.0f)
-#define MAX_OUT_GIMBAL_PITCH_ANGLE (10.0f)
+#define MAX_OUT_GIMBAL_PITCH_ANGLE (8.0f)               /* 目标角速度上限 (rad/s) */
 #define DEADBAND_GIMBAL_PITCH_ANGLE (0.0f)
-#define KP_GIMBAL_PITCH_VELOCITY (3500.0f)
-#define KI_GIMBAL_PITCH_VELOCITY (200.0f)
+#define KP_GIMBAL_PITCH_VELOCITY (0.60f)                /* 保守初值：N·m / (rad/s)，实车按响应微调 */
+#define KI_GIMBAL_PITCH_VELOCITY (0.05f)
 #define KD_GIMBAL_PITCH_VELOCITY (0.0f)
-#define MAX_IOUT_GIMBAL_PITCH_VELOCITY (8000.0f)
-#define MAX_OUT_GIMBAL_PITCH_VELOCITY (25000.0f)
-#define GIMBAL_PITCH_GRAVITY_COS_OUT (0.0f)          /* 实车标定：水平重力前馈电压/电流 */
+#define MAX_IOUT_GIMBAL_PITCH_VELOCITY (1.5f)           /* N·m */
+#define MAX_OUT_GIMBAL_PITCH_VELOCITY (7.0f)            /* DM-J4310 力矩硬限幅 (N·m) */
+#define GIMBAL_PITCH_GRAVITY_COS_OUT (0.0f)             /* 实车标定：水平重力前馈力矩 (N·m) */
 #define GIMBAL_PITCH_GRAVITY_SIN_OUT (0.0f)
 
 /* 摩擦轮声明式配置（单速度环，如需加电流内环改为 MOTOR_LOOP_SPEED | MOTOR_LOOP_CURRENT） */
@@ -296,8 +308,8 @@
 #define GIMBAL_LOWER_LIMIT_PITCH (-0.599f)
 
 //电机角度中值设置
-#define GIMBAL_DIRECT_PITCH_MID (0.05505f)  //Pitch机械行程中点；安全范围约[-0.370, 0.480] rad
-#define GIMBAL_DIRECT_YAW_MID (-1.0410f)    //云台初始化正对齐的时候使用的yaw轴正中心量
+#define GIMBAL_DIRECT_PITCH_MID (0.05505f)       // Pitch机械行程中点；安全范围约[-0.370, 0.480] rad
+#define GIMBAL_DIRECT_YAW_MID (-0.0859029293f)   // DM-J4310 输出轴机械零位（实车装机后按编码器复核）
 
 //PID parameters ---------------------
 //YAW ANGLE

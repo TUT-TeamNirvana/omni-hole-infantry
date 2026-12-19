@@ -8,12 +8,12 @@
 
 - **主控拓扑**：上下双 C 板（通过 `ROBOT_BOARD_ROLE` 编译区分，CAN2 固定 8 字节单帧定点协议通信，详见 `modules/can_comm/board_link.h`）
   - **下板（底盘板，`BOARD_ROLE_CHASSIS=0`，板 ID=2）**
-    - `CAN1`：4×`M3508` 全向轮（ID 1~4，`0x200`）+ Yaw `DM-J4310`（ESC_ID=5，原生速度模式 `0x205` / 反馈 `0x000`）
-    - `CAN2`：板间高速链路（Yaw 反馈 2ms、状态 10ms、裁判热量/弹速 20ms）+ 超级电容（`0x061`/`0x051`，默认宏关闭）
+    - `CAN1`：4×`M3508` 全向轮（ID 1~4，`0x200`）
+    - `CAN2`：板间高速链路（底盘 IMU 角速度 2ms、状态 10ms、裁判热量/弹速 20ms）+ 超级电容（`0x061`/`0x051`，默认宏关闭）；下板禁止收发 DM-J4310
     - `USART6`：裁判系统接收（二期可直接在 `modules/referee/` 扩展自定义 UI）
   - **上板（云台板，`BOARD_ROLE_GIMBAL=1`，板 ID=3）**
-    - `CAN1`：摩擦轮 2×`M3508`（ID 1~2）+ 拨弹盘 1×`M2006`（ID 3，`0x200`）+ Pitch `GM6020`（ID 4，`0x1FF` 电压模式，宏预留 `0x1FE` 电流模式，抽象接口在 `modules/motor/pitch_actuator.[ch]`）
-    - `CAN2`：板间高速链路（Yaw 目标角速度 2ms、底盘运动与过洞/超电标志 10ms、上板状态 20ms）
+    - `CAN1`：摩擦轮 2×`M3508`（ID 1~2）+ 拨弹盘 1×`M2006`（ID 3，`0x200`）+ Pitch `DM-J4310`（ESC_ID=4，MST_ID=`0x54`，MIT 纯力矩模式 `0x004`，抽象接口在 `modules/motor/pitch_actuator.[ch]`）
+    - `CAN2`：大 Yaw `DM-J4310` 直控（ESC_ID=5，原生速度模式 `0x205` / 反馈 `0x000`）+ 板间高速链路（大 Yaw 相对角同步 2ms、底盘运动与过洞/超电标志 10ms、上板状态 20ms）
     - `USB CDC`：视觉上位机 `sp_vision_protocol`（保持 37B RX / 43B TX 帧格式不变，仅响应 `AIM`/`AIM_FIRE`）
     - 遥控/图传：DT7 调试优先，图传链路（`0x0304` / VT03）预留统一输入适配器 `modules/remote/control_input.[ch]`
 
@@ -72,7 +72,7 @@ omni-hole-infantry/
 所有 PID 参数与环路开关均集中在两个 `.h` 文件，调参无需改动 `.c` 逻辑代码：
 - **上板**：修改 `application/robot_param_omni_gimbal.h`
   - Yaw 外环：`GIMBAL_YAW_WORLD_KP`（`DM-J4310` 速度内环在达妙上位机整定）
-  - Pitch `GM6020` 声明式配置：`PITCH_CTRL_OUTER_LOOP` / `PITCH_CTRL_CLOSE_LOOP` / `PITCH_CTRL_ANGLE_FEEDBACK` / `PITCH_CTRL_SPEED_FEEDBACK` / `PITCH_CTRL_FEEDFORWARD` 及对应 PID / 重力前馈参数
+  - Pitch `DM-J4310`（MIT 纯力矩）声明式配置：`PITCH_CTRL_OUTER_LOOP` / `PITCH_CTRL_CLOSE_LOOP` / `PITCH_CTRL_ANGLE_FEEDBACK` / `PITCH_CTRL_SPEED_FEEDBACK` / `PITCH_CTRL_FEEDFORWARD` 及对应力矩量纲 PID / 重力前馈参数（`N·m`）
   - 发射机构：`FRIC_CTRL_*`、`FRIC_SPEED_PID_*`、`TRIGGER_*_PID_*`
 - **下板**：修改 `application/robot_param_omni_infantry.h`
   - 四轮速度内环：`KP/KI/KD_OMNI_VEL_ID1~4`

@@ -143,9 +143,8 @@ void RobotCmdAppStep(void)
     };
     (void)PubPushMessage(s_shoot_cmd_pub, &shoot_msg);
 
-    /* 7. 将大 Yaw 坐标系底盘速度投影到底盘坐标系，经 CAN2 发给下板 */
-    GimbalYawFeedback_t yaw_fdb = {0};
-    const bool fdb_ok = BoardLinkGetYawFeedback(&yaw_fdb);
+    /* 7. 将大 Yaw 坐标系底盘速度投影到底盘坐标系，经 CAN2 发给下板（直接读上板本机大 Yaw 相对角） */
+    const bool fdb_ok = s_last_gimbal_feed.yaw_online;
 
     BoardNavigation_t nav = {0};
     nav.mode  = cmd.chassis_mode;
@@ -153,7 +152,7 @@ void RobotCmdAppStep(void)
     nav.valid = cmd.gimbal_enabled;
 
     if (cmd.gimbal_enabled) {
-        const float rel = fdb_ok ? yaw_fdb.relative_angle_rad : 0.0f;
+        const float rel = fdb_ok ? s_last_gimbal_feed.yaw_relative_rad : 0.0f;
         const float c = cosf(rel);
         const float s = sinf(rel);
         nav.vx_m_s = cmd.chassis_vx_m_s * c - cmd.chassis_vy_m_s * s;

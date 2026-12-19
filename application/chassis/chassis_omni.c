@@ -353,9 +353,47 @@ void ChassisInit(void)
 
 void ChassisObserver(void)
 {
+#if CHASSIS_STANDALONE_DEBUG
+    /* 单底盘调试模式：直接读取下板 DT7 遥控器构造导航快照，不依赖上板 CAN2。
+     * S1(右拨杆)：下=锁车失能，中=平移+转向，上=小陀螺（S2 选 6/8/10 rad/s）。 */
+    RC_ctrl_t rc = {0};
+    memset(&navigation_snapshot, 0, sizeof(navigation_snapshot));
+    if (RC_ReadSnapshot(&rc) && !switch_is_down(rc.rc.s[RC_SW_RIGHT]))
+    {
+        const float ch_vx = fabsf((float)rc.rc.ch[RC_CH_LEFT_VERTICAL]) > CHASSIS_RC_DEADLINE ?
+            ((float)rc.rc.ch[RC_CH_LEFT_VERTICAL] / CHASSIS_RC_MAX_RANGE) : 0.0f;
+        const float ch_vy = fabsf((float)rc.rc.ch[RC_CH_LEFT_HORIZONTAL]) > CHASSIS_RC_DEADLINE ?
+            (-(float)rc.rc.ch[RC_CH_LEFT_HORIZONTAL] / CHASSIS_RC_MAX_RANGE) : 0.0f;
+        const float ch_wz = fabsf((float)rc.rc.ch[RC_CH_RIGHT_HORIZONTAL]) > CHASSIS_RC_DEADLINE ?
+            (-(float)rc.rc.ch[RC_CH_RIGHT_HORIZONTAL] / CHASSIS_RC_MAX_RANGE) : 0.0f;
+        if (switch_is_up(rc.rc.s[RC_SW_RIGHT]))
+        {
+            navigation_snapshot.mode = BOARD_MODE_SPIN;
+            navigation_snapshot.vx_m_s = ch_vx * CHASSIS_SPIN_MAX_SPEED;
+            navigation_snapshot.vy_m_s = ch_vy * CHASSIS_SPIN_MAX_SPEED;
+            navigation_snapshot.wz_rad_s =
+                switch_is_down(rc.rc.s[RC_SW_LEFT]) ? CHASSIS_SPIN_WZ_LOW :
+                (switch_is_up(rc.rc.s[RC_SW_LEFT]) ? CHASSIS_SPIN_WZ_HIGH : CHASSIS_SPIN_WZ);
+        }
+        else
+        {
+            navigation_snapshot.mode = BOARD_MODE_NORMAL;
+            navigation_snapshot.vx_m_s = ch_vx * CHASSIS_RC_MAX_SPEED;
+            navigation_snapshot.vy_m_s = ch_vy * CHASSIS_RC_MAX_SPEED;
+            navigation_snapshot.wz_rad_s = ch_wz * CHASSIS_RC_MAX_VELOCITY;
+        }
+        navigation_snapshot.valid = true;
+        status.remote_online = 1;
+    }
+    else
+    {
+        status.remote_online = 0;
+    }
+#else
     /* Legacy status field: for the lower board this now means that a fresh,
      * valid upper-board navigation command is available. */
     status.remote_online = BoardLinkGetNavigation(&navigation_snapshot);
+#endif
     (void)IMU_ReadHeading(&imu_snapshot);
     /* 统一为底盘坐标系Yaw正方向，供跟随PID和平移坐标转换共同使用。 */
     chassis.yaw_delta=CHASSIS_GIMBAL_YAW_SIGN*GetGimbalDeltaYawMid();
@@ -489,6 +527,7 @@ void ChassisSetMode(void)
         resume_after_link = resume;
         return;
     }
+#if !CHASSIS_STANDALONE_DEBUG
     if (!GetGimbalInitJudgeReturn() || !isfinite(chassis.yaw_delta))
     {
         const bool resume = isfinite(chassis.yaw_delta) &&
@@ -497,6 +536,7 @@ void ChassisSetMode(void)
         resume_after_link = resume;
         return;
     }
+#endif
     if (!status.motors_online)
     {
         Lock(CHASSIS_STOP_MOTOR, 1);

@@ -23,7 +23,6 @@
 
 #include "chassis_omni.h"
 #include "cmsis_os.h"
-#include "usb_debug.h"
 #ifndef CHASSIS_TASK_INIT_TIME
 #define CHASSIS_TASK_INIT_TIME 357
 #endif  // CHASSIS_TASK_INIT_TIME

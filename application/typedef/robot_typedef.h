@@ -18,8 +18,7 @@
 #define SHOOT_FRIC_TRIGGER       1  // 摩擦轮+拨弹盘发射机构
 #define SHOOT_PNEUMATIC_TRIGGER  2  // 气动+拨弹盘发射机构
 
-// 保留旧通信状态包的未配置类型值；本工程已移除这两个模块。
-#define MECHANICAL_ARM_NONE 0
+// 保留旧通信状态包的未配置类型值；本工程已移除自定义控制器模块。
 #define CUSTOM_CONTROLLER_NONE 0
 
 // 控制类型（板间通信时用到）

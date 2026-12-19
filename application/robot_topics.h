@@ -43,8 +43,10 @@ typedef struct {
 /* gimbal -> robot_cmd & communication */
 typedef struct {
     float yaw_world_rad;
+    float yaw_relative_rad;     /* 上板直控 DM-J4310 实测相对角（左正右负，rad） */
     float pitch_world_rad;
     bool imu_valid;
+    bool yaw_online;
     bool pitch_online;
     bool auto_aim_active;
     bool hole_pass_active;

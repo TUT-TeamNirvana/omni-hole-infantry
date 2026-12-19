@@ -14,9 +14,10 @@
 #include "robot_typedef.h"
 
 #define CHASSIS_TYPE CHASSIS_OMNI_WHEEL         // 选择底盘类型
-#define GIMBAL_TYPE GIMBAL_INFANTRY       // 单大 Yaw 步兵（下板 DM-J4310 速度执行器）
-#define GIMBAL_YAW_ON_LOWER_BOARD 1              // 下板大 Yaw 执行器使能
-#define GIMBAL_CONTROL_TIME 2                   // 大 Yaw 闭环周期 2ms (500Hz)，与上板 CAN2 对齐
+#define GIMBAL_TYPE GIMBAL_INFANTRY       // 单大 Yaw 步兵（大 Yaw 已迁至上板 CAN2 直控）
+#define GIMBAL_YAW_ON_UPPER_BOARD 0              // 下板角色不直控大 Yaw
+#define GIMBAL_YAW_ON_LOWER_BOARD 0              // 大 Yaw 已迁至上板 CAN2，下板禁止收发 DM-J4310
+#define GIMBAL_CONTROL_TIME 2                   // 下板底盘 IMU 角速度采集上报周期 2ms (500Hz)
 #define GIMBAL_YAW_MAX_VEL_RAD_S (10.0f)    // 下板 DM-J4310 速度指令硬限幅 (rad/s)
 #define SHOOT_TYPE SHOOT_NONE            // 选择发射机构类型
 #define CONTROL_TYPE CHASSIS_ONLY          // 选择控制类型
@@ -27,7 +28,6 @@
 #define PC_AIM_ENABLE 0                    // 下板不解析视觉目标
 #endif
 #define CHASSIS_CONTROL_TIME_MS 10U        // 底盘闭环与双板功能周期10ms
-#define MECHANICAL_ARM_TYPE MECHANICAL_ARM_NONE  //选择机械臂类型
 #define __GYRO_BIAS_YAW 0.0f                     // 开机imu_calibrate_gyro()已校准零飘，此处不再叠加固定偏置
 
 /*-------------------- Chassis --------------------*/
@@ -203,9 +203,20 @@
  * 各WHEEL_n_DIRECTION是电机原始正转与该切向的对应，必须架空逐轮核对。
  * 不再用135度全局旋转补偿轮位。轮半径、轮心距与方向均为标定参数。 */
 #define CHASSIS_CTRL_ROT_DEG (0.0f)
+/* 单底盘独立调试开关：
+ *   1 = 仅接下板 + DT7 直连调试底盘（不依赖上板 CAN2 与 Yaw 电机，S1下=锁车/中=平移+转向/上=小陀螺）
+ *   0 = 正式双板模式（等待上板 CAN2 导航帧与 Yaw 电机就绪） */
+#ifndef CHASSIS_STANDALONE_DEBUG
+#define CHASSIS_STANDALONE_DEBUG 1
+#endif
+
 #define __SELF_BOARD_ID BOARD_SELF_ID
 #define CHASSIS_PEER_BOARD_ID BOARD_PEER_ID
+#if CHASSIS_STANDALONE_DEBUG
+#define __CONTROL_LINK_RC CL_RC_DIRECT
+#else
 #define __CONTROL_LINK_RC CL_RC_CAN
+#endif
 #define CHASSIS_BOARD_CAN 2U
 #define CHASSIS_BOARD_SEND_PERIOD_MS 16U
 

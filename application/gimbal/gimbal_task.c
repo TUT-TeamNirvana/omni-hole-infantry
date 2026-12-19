@@ -23,7 +23,6 @@
 #include "cmsis_os.h"
 #include "robot_cmd_app.h"
 #include "robot_param.h"
-#include "usb_debug.h"
 
 #ifndef GIMBAL_TASK_INIT_TIME
 #if (GIMBAL_TYPE == GIMBAL_INFANTRY) && defined(GIMBAL_STARTUP_MS)

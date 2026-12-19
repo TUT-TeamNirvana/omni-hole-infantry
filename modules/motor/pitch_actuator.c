@@ -1,27 +1,122 @@
 #include "pitch_actuator.h"
 
+#include "CAN_cmd_damiao.h"
 #include "CAN_cmd_dji.h"
 #include "CAN_receive.h"
 #include "motor.h"
+#include "stm32f4xx_hal.h"
 
 #include <math.h>
 #include <string.h>
 
+#define PITCH_TWO_PI            6.28318530718f
 #define GM6020_ECD_FULL         8192.0f
 #define GM6020_ECD_HALF         4096.0f
-#define GM6020_TWO_PI           6.28318530718f
 #define GM6020_RPM_TO_RAD_S     0.10471975512f /* 2*pi/60 */
+#define DM_DEFAULT_STATE_MS     100U
 
 static PitchActuatorConfig_t s_cfg;
 static Motor_s s_pitch_motor;
 static bool s_initialized;
+#if (PITCH_ACTUATOR_TYPE == PITCH_ACTUATOR_TYPE_DM4310)
+static bool s_dm_enabled;
+static uint32_t s_last_dm_state_cmd_ms;
+#endif
 
 static float WrapPi(float angle)
 {
-    while (angle > 3.14159265f) angle -= GM6020_TWO_PI;
-    while (angle < -3.14159265f) angle += GM6020_TWO_PI;
+    while (angle > 3.14159265f) angle -= PITCH_TWO_PI;
+    while (angle < -3.14159265f) angle += PITCH_TWO_PI;
     return angle;
 }
+
+#if (PITCH_ACTUATOR_TYPE == PITCH_ACTUATOR_TYPE_DM4310)
+
+static float ClampTorque(float value, float limit)
+{
+    if (!isfinite(value)) return 0.0f;
+    if (limit <= 0.0f || limit > DM_T_MAX) limit = DM_T_MAX;
+    if (value > limit) value = limit;
+    if (value < -limit) value = -limit;
+    if (value < DM_T_MIN) value = DM_T_MIN;
+    return value;
+}
+
+void PitchActuatorInit(const PitchActuatorConfig_t *config)
+{
+    if (config == NULL) return;
+    s_cfg = *config;
+    if (s_cfg.direction != -1) s_cfg.direction = 1;
+    if (s_cfg.output_max <= 0.0f || s_cfg.output_max > DM_T_MAX) {
+        s_cfg.output_max = 7.0f;
+    }
+    if (s_cfg.state_cmd_period_ms == 0U) {
+        s_cfg.state_cmd_period_ms = DM_DEFAULT_STATE_MS;
+    }
+
+    MotorInit(&s_pitch_motor, s_cfg.motor_id, s_cfg.can_bus,
+              DM_4310, s_cfg.direction, 10.0f, DM_MODE_MIT);
+    s_dm_enabled = false;
+    s_last_dm_state_cmd_ms = 0U;
+    s_initialized = true;
+}
+
+bool PitchActuatorReadFeedback(PitchActuatorFeedback_t *out)
+{
+    if (out == NULL) return false;
+    memset(out, 0, sizeof(*out));
+    if (!s_initialized) return false;
+
+    GetMotorMeasure(&s_pitch_motor);
+    if (s_pitch_motor.offline ||
+        !isfinite(s_pitch_motor.fdb.pos) ||
+        !isfinite(s_pitch_motor.fdb.vel)) {
+        s_dm_enabled = false;
+        out->online = false;
+        return false;
+    }
+
+    out->angle_rad = WrapPi(
+        (s_pitch_motor.fdb.pos - s_cfg.zero_rad) * (float)s_cfg.direction);
+    out->vel_rad_s = s_pitch_motor.fdb.vel * (float)s_cfg.direction;
+    out->online = true;
+    return true;
+}
+
+void PitchActuatorSetOutput(float cmd)
+{
+    if (!s_initialized) return;
+
+    const uint32_t now = HAL_GetTick();
+    if (!s_dm_enabled &&
+        (uint32_t)(now - s_last_dm_state_cmd_ms) >= s_cfg.state_cmd_period_ms) {
+        if (DmEnableChecked(&s_pitch_motor) == HAL_OK) {
+            s_dm_enabled = true;
+        }
+        s_last_dm_state_cmd_ms = now;
+    }
+
+    s_pitch_motor.set.tor = ClampTorque(cmd * (float)s_cfg.direction, s_cfg.output_max);
+    (void)DmMitCtrlTorqueChecked(&s_pitch_motor);
+}
+
+void PitchActuatorStop(void)
+{
+    if (!s_initialized) return;
+
+    s_pitch_motor.set.tor = 0.0f;
+    (void)DmMitCtrlTorqueChecked(&s_pitch_motor);
+
+    const uint32_t now = HAL_GetTick();
+    if (s_dm_enabled &&
+        (uint32_t)(now - s_last_dm_state_cmd_ms) >= s_cfg.state_cmd_period_ms) {
+        (void)DmDisableChecked(&s_pitch_motor);
+        s_dm_enabled = false;
+        s_last_dm_state_cmd_ms = now;
+    }
+}
+
+#else /* PITCH_ACTUATOR_TYPE_GM6020 */
 
 static int16_t ClampToInt16(float value, float limit)
 {
@@ -73,7 +168,7 @@ bool PitchActuatorReadFeedback(PitchActuatorFeedback_t *out)
     if (diff_ecd > GM6020_ECD_HALF)  diff_ecd -= GM6020_ECD_FULL;
     if (diff_ecd < -GM6020_ECD_HALF) diff_ecd += GM6020_ECD_FULL;
 
-    out->angle_rad = WrapPi(diff_ecd * (GM6020_TWO_PI / GM6020_ECD_FULL) * (float)s_cfg.direction);
+    out->angle_rad = WrapPi(diff_ecd * (PITCH_TWO_PI / GM6020_ECD_FULL) * (float)s_cfg.direction);
     out->vel_rad_s = (float)raw->speed_rpm * GM6020_RPM_TO_RAD_S * (float)s_cfg.direction;
     out->online = true;
     return true;
@@ -92,3 +187,5 @@ void PitchActuatorStop(void)
     if (!s_initialized) return;
     SendGm6020SingleSlot(s_cfg.can_bus, s_cfg.motor_id, s_cfg.use_current_mode, 0);
 }
+
+#endif /* PITCH_ACTUATOR_TYPE */

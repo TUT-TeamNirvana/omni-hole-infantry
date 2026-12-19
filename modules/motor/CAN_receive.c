@@ -33,7 +33,6 @@
 #include "robot_param.h"
 #include "string.h"
 #include <math.h>
-#include "usb_debug.h"
 #include "user_lib.h"
 
 #define DATA_NUM 10
@@ -181,9 +180,10 @@ static void DecodeStdIdData(hcan_t * CAN, CAN_RxHeaderTypeDef * rx_header, uint8
     }
 #endif
 
-#if defined(GIMBAL_DIRECT_YAW_DM_NATIVE_SPEED) && \
+#if defined(GIMBAL_YAW_ON_UPPER_BOARD) && GIMBAL_YAW_ON_UPPER_BOARD && \
+    defined(GIMBAL_DIRECT_YAW_DM_NATIVE_SPEED) && \
     GIMBAL_DIRECT_YAW_DM_NATIVE_SPEED && !GIMBAL_YAW_ON_LOWER_BOARD
-    /* 普通云台Yaw使用DM-J4310：MST_ID=0反馈需显式映射到ESC_ID=5缓存槽。 */
+    /* 上板 CAN2 直控大 Yaw DM-J4310：MST_ID=0 反馈显式映射到 ESC_ID=5 缓存槽。 */
     const bool gimbal_yaw_dm_bus =
         (GIMBAL_DIRECT_YAW_CAN == 1U && CAN == &hcan1) ||
         (GIMBAL_DIRECT_YAW_CAN == 2U && CAN == &hcan2);

@@ -89,10 +89,6 @@ osThreadId usb_task_handle;
 osThreadId ps2_task_handle;
 #endif
 
-// osThreadId usb_send_task_handle;
-
-// osThreadId usb_receive_task_handle;
-
 osThreadId battery_voltage_handle;
 
 

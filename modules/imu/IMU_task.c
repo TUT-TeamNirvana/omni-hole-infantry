@@ -40,7 +40,6 @@
 #include <string.h>
 #include "controller.h"
 #include "robot_param.h"
-#include "usb_debug.h"
 
 // clang-format off
 #define IMU_temp_PWM(pwm)  imu_pwm_set(pwm)                    //pwm给定

@@ -23,19 +23,5 @@
 
 #include <stdlib.h>
 
-// GimbalApi_t gimbal = {
-//     .SetCali = SetCali,
-//     .CmdCali = CmdCali,
-//     .GetStatus = GetStatus,
-//     .GetDuration = GetDuration,
-//     .GetYawMid = GetYawMid,
-// };
-// GimbalApi_t gimbal = {
-//     .SetCali = NULL,
-//     .CmdCali = NULL,
-//     .GetStatus = NULL,
-//     .GetDuration = NULL,
-//     .GetYawMid = NULL,
-// };
 #endif  // GIMBAL_TYPE
 /*------------------------------ End of File ------------------------------*/

@@ -88,9 +88,6 @@ add_executable(StandardRobotpp_master
         application/assist/detect_task.h
         application/assist/develop_task.c
         application/assist/develop_task.h
-        application/calibrate/calibrate.h.unuse
-        application/calibrate/calibrate_task.c.unuse
-        application/calibrate/calibrate_task.h.unuse
         application/chassis/chassis.c
         application/chassis/chassis.h
         application/chassis/chassis_omni.c
@@ -132,7 +129,6 @@ add_executable(StandardRobotpp_master
         modules/master_machine/sp_vision_protocol.c
         modules/master_machine/sp_vision_protocol.h
         modules/master_machine/supervisory_computer_cmd.h
-        modules/master_machine/usb_debug.h
         modules/master_machine/usb_task.c
         modules/master_machine/usb_task.h
         modules/imu/IMU.h
@@ -261,7 +257,6 @@ add_executable(StandardRobotpp_master
         application/typedef/ps2_typedef.h
         application/typedef/robot_typedef.h
         application/typedef/struct_typedef.h
-        application/typedef/usb_typdef.h
         application/board_config.h
         application/robot_param.h
         application/robot_param_omni_gimbal.h
